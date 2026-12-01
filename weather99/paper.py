@@ -348,7 +348,7 @@ def run(run_dir=DEFAULT_RUN_DIR, settings_path=DEFAULT_PAPER_CONFIG, *, once=Fal
                     try:
                         if raw is None:
                             raise ValueError("capture_sources_failed")
-                        result = process_capture(raw, capture_path, settings, strategy, strategy_raw, ledger, audit_path)
+                        result = process_capture(raw, capture_path, settings, strategy, None, ledger, audit_path)
                     except Exception:
                         LOGGER.exception("paper scan failed for %s %s", station, target)
                         result = {

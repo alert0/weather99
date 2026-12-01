@@ -9,7 +9,9 @@ from tempfile import TemporaryDirectory
 from weather99.config import load_config
 from weather99.domain import MODELS, Bucket, ForecastEstimate, MarketSnapshot, RiskState, timestamp
 from weather99.favorite_no import FavoriteNoConfig, evaluate, peak_estimate
-from weather99.paper import DEFAULT_PAPER_CONFIG, read_settings
+from unittest.mock import patch
+
+from weather99.paper import DEFAULT_PAPER_CONFIG, read_settings, run
 from weather99.paper_ledger import PaperLedger
 
 
@@ -109,6 +111,14 @@ class FavoriteNoTests(unittest.TestCase):
             FavoriteNoConfig.from_settings(self.settings | {
                 "favorite_no": self.settings["favorite_no"] | {"yes_price_min": 0.97}
             })
+
+    def test_run_once_uses_single_strategy_without_legacy_argument(self):
+        with TemporaryDirectory() as directory, patch(
+            "weather99.paper.capture_city", return_value=(None, [])
+        ):
+            state = run(Path(directory), DEFAULT_PAPER_CONFIG, once=True, cities=("shanghai",))
+        self.assertEqual(state["strategy_mode"], "favorite_no")
+        self.assertEqual(state["phase"], "stopped")
 
     def test_favorite_fill_fee_mark_and_inverted_settlement(self):
         with TemporaryDirectory() as directory:
