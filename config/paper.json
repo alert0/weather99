@@ -1,12 +1,24 @@
 {
   "schema": "weather99.paper.v1",
   "initial_cash_usd": 50.0,
-  "position_budget_usd": 5.0,
+  "position_budget_usd": 12.0,
   "shares_per_bucket": 5,
   "max_open_positions": 2,
   "interval_seconds": 180,
   "model_mode": "equal_weight_baseline",
   "baseline_sigma_c": 1.5,
   "trained_models": {},
-  "target_offsets_days": [0, 1]
+  "target_offsets_days": [0, 1],
+  "strategy_mode": "favorite_no",
+  "favorite_no": {
+    "yes_price_min": 0.75,
+    "yes_price_max": 0.95,
+    "hours_before_peak_min": 1.0,
+    "hours_before_peak_max": 12.0,
+    "selection_rule": "highest_yes",
+    "notional_usd": 10.0,
+    "fee_rate": 0.05,
+    "max_spread": 0.10,
+    "quote_max_age_seconds": 300
+  }
 }

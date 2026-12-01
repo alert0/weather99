@@ -5,13 +5,13 @@ const number = (v,d=1) => v == null ? '—' : Number(v).toFixed(d);
 const esc = v => String(v??'—').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const time = v => v ? new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '暂无';
 function renderSettlement(scans){
-  const statuses={not_collected:'尚未采集（需要新一轮扫描）',unsupported_rules:'结算规则尚未支持',awaiting_target_day:'目标日尚未开始',source_error:'结算源请求失败',no_observations:'结算源尚无有效常规报文',provisional:'日内暂定',day_closed_evidence:'已见次日首份报文，等待市场最终裁定'};
+  const statuses={not_collected:'尚未采集（需要新一轮扫描）',unsupported_rules:'结算规则尚未支持',awaiting_target_day:'目标日尚未开始',source_error:'结算源请求失败',no_observations:'结算源尚无有效常规报文',provisional:'日内暂定',hko_awaiting_extract:'等待天文台每日摘要',hko_extract_available:'天文台每日最高已公布',day_closed_evidence:'已见次日首份报文，等待市场最终裁定'};
   $('settlement-summary').replaceChildren();
   scans.forEach(s=>{
     const e=s.settlement||{status:'not_collected'}, p=document.createElement('div');
-    p.textContent=`${s.date} · ${statuses[e.status]||'状态未知'} · 已观测最高 ${number(e.observed_max_c,1)} ℃ · 取整 ${number(e.rounded_max_c,0)} ℃ · ${e.observation_count??0} 份有效报文 · 采集 ${time(e.collected_at)}`;
+    p.textContent=`${s.date} · ${statuses[e.status]||'状态未知'} · 已观测最高 ${number(e.observed_max_c,1)} ℃${e.source === 'hko' ? '' : ` · 取整 ${number(e.rounded_max_c,0)} ℃ · ${e.observation_count??0} 份有效报文`} · 采集 ${time(e.collected_at)}`;
     if(e.source_url){
-      try {const url=new URL(e.source_url);if(url.protocol==='https:'&&['aviationweather.gov','www.wunderground.com'].includes(url.hostname)){
+      try {const url=new URL(e.source_url);if(url.protocol==='https:'&&['aviationweather.gov','www.wunderground.com','www.weather.gov.hk'].includes(url.hostname)){
         const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noreferrer';link.textContent=' 查看市场指定结算源';p.append(link);
       }} catch {}
     }
@@ -24,12 +24,5 @@ function renderSettlement(scans){
   $('settlement-rows').innerHTML=rows.join('')||'<tr><td colspan="4" class="empty">尚无结算源有效报文，请查看上方采集状态。</td></tr>';
 }
 
-let busy=false;
-async function refreshEvidence(){
- if(busy||!$('settlement-summary'))return;busy=true;
- try{const r=await fetch('/api/dashboard',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw new Error(`HTTP ${r.status}`);const d=await r.json();renderSettlement(d.scans||[]);}
- catch(e){$('settlement-summary').textContent=`结算依据暂时无法更新（${e.message}），下方如有报文属于上次读取记录。`;}
- finally{busy=false;}
-}
-refreshEvidence();setInterval(refreshEvidence,10000);$('refresh')?.addEventListener('click',refreshEvidence);
+window.renderSettlement = renderSettlement;
 })();

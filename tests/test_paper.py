@@ -20,6 +20,7 @@ from weather99.paper import (
 from weather99.paper_ledger import PaperLedger, depth_value
 from weather99.storage import AuditStore
 from weather99.strategy import evaluate
+from weather99.web import ledger_view
 
 
 class PaperLedgerTests(unittest.TestCase):
@@ -35,6 +36,8 @@ class PaperLedgerTests(unittest.TestCase):
             "event_slug": "test-event",
             "forecast": {"date": self.snapshot.target_date},
             "sources": {},
+            "buckets": [{"token_id": bucket.key, "bucket_label": f"{bucket.key}°C"}
+                        for bucket in self.snapshot.buckets],
         }
         for bucket in self.snapshot.buckets:
             self.raw["sources"][f"book:{bucket.key}"] = {
@@ -68,6 +71,12 @@ class PaperLedgerTests(unittest.TestCase):
         self.assertEqual(result["status"], "paper_filled")
         self.assertEqual(result["cost_usd"], 1.25)
         self.assertEqual(result["reserve_usd"], 0.075)
+        position, = ledger_view(self.root)["positions"]
+        entry = position["entry"]
+        selected = self.signal["selected"]
+        self.assertEqual(entry["bucket_labels"], [f"{key}°C" for key in selected["buckets"]])
+        self.assertEqual(entry["probability"], selected["blended_probability"])
+        self.assertAlmostEqual(entry["execution_edge"], selected["weather_probability"] - 0.265)
         self.ledger.mark(self.raw)
         account = self.ledger.account(self.snapshot.as_of)
         self.assertEqual(account["cash_usd"], 48.675)
@@ -76,6 +85,43 @@ class PaperLedgerTests(unittest.TestCase):
         self.assertEqual(account["daily_realized_usd"], -0.075)
         self.assertEqual(self.buy()["reason"], "market_already_traded")
         self.assertEqual(self.ledger.account(self.snapshot.as_of)["cash_usd"], 48.675)
+
+    def test_city_positions_on_same_date_share_account_and_mark_only_own_market(self):
+        shanghai = self.buy()
+        self.ledger.mark(self.raw)
+        beijing = self.ledger.buy(
+            self.signal | {"id": "beijing-signal"}, replace(self.snapshot, station="ZBAA"),
+            self.raw | {"station": "ZBAA"}, self.settings, self.strategy,
+        )
+        self.assertEqual(beijing["status"], "paper_filled")
+        self.assertNotEqual(beijing["position_id"], shanghai["position_id"])
+        self.assertEqual(self.ledger.account(self.snapshot.as_of)["open_positions"], 2)
+        self.assertAlmostEqual(self.ledger.account(self.snapshot.as_of)["cash_usd"], 47.35)
+        self.ledger.mark(self.raw | {"station": "ZBAA"})
+        self.assertTrue(self.ledger.account(self.snapshot.as_of)["valuation_complete"])
+        self.assertEqual({p["city"] for p in ledger_view(self.root)["positions"]}, {"shanghai", "beijing"})
+        self.ledger.settle(self.resolved_event())
+        remaining, = self.ledger.positions()
+        self.assertEqual(remaining["station"], "ZBAA")
+
+    def test_old_position_schema_migrates_without_losing_marks_or_entry_evidence(self):
+        fill = self.buy()
+        self.ledger.mark(self.raw)
+        self.ledger.db.execute("PRAGMA foreign_keys=OFF")
+        self.ledger.db.executescript("""
+            CREATE TABLE old_positions AS SELECT id, target_date, opened_at, signal_id, shares, cost,
+                reserve, legs, model_version, config_version, status, settled_at, payout FROM paper_positions;
+            DROP TABLE paper_positions;
+            ALTER TABLE old_positions RENAME TO paper_positions;
+        """)
+        self.ledger.db.close()
+        self.ledger = PaperLedger(self.root / "paper.sqlite3")
+        position, = self.ledger.positions()
+        self.assertEqual(position["station"], "ZSPD")
+        self.assertEqual(position["id"], fill["position_id"])
+        self.assertTrue(self.ledger.account(self.snapshot.as_of)["valuation_complete"])
+        self.assertTrue(ledger_view(self.root)["positions"][0]["entry"]["bucket_labels"])
+        self.assertEqual(list(self.ledger.db.execute("PRAGMA foreign_key_check")), [])
 
     def test_confirmation_depth_minimum_and_budget_checks(self):
         self.assertEqual(

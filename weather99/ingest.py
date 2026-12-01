@@ -4,31 +4,17 @@ import ast
 import json
 import math
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from .domain import MODELS
 from .http import fetch
-from .locations import PUDONG
+from .locations import CITIES, market_slug
 from .qweather import QWeatherConfig, collect_airport_qweather
-from .settlement import collect_settlement
+from .settlement import HKO_CURRENT_URL, collect_settlement, hko_observation
 
 ROOT = Path(__file__).resolve().parents[1]
-MONTHS = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-]
 
 
 def city_metadata():
@@ -94,44 +80,45 @@ def best_prices(book):
     }
 
 
-def collect(target_date, output, qweather: QWeatherConfig | None = None, *, auxiliary_weather=None):
+def collect(target_date, output, qweather: QWeatherConfig | None = None, *,
+            auxiliary_weather=None, city="shanghai"):
     if qweather is not None and auxiliary_weather is not None:
         raise ValueError("provide either live QWeather configuration or a collected weather bundle")
-    city = city_metadata()
-    if city["icao"] != PUDONG.icao:
-        raise ValueError("Shanghai research requires Pudong Airport ZSPD")
+    _, site = CITIES[city]
     # Coordinates and four-model requirements come from the local FMZ research spec.
     config = json.loads((ROOT / "doc/strategy_680665_config.json").read_text(encoding="utf-8"))
     weather = config["data_sources"]["weather"]
-    day = date.fromisoformat(target_date)
-    slug = f"highest-temperature-in-shanghai-on-{MONTHS[day.month - 1]}-{day.day}-{day.year}"
+    slug = market_slug(city, target_date)
     jobs = {
         "forecast": (
             weather["endpoint"],
             {
-                "latitude": PUDONG.latitude,
-                "longitude": PUDONG.longitude,
+                "latitude": site.latitude,
+                "longitude": site.longitude,
                 "daily": "temperature_2m_max",
                 "hourly": ",".join(weather["hourly"]),
                 "models": ",".join(MODELS),
-                "timezone": weather["timezone"],
+                "timezone": site.timezone,
                 "forecast_days": 3,
             },
         ),
         "observation": (
             "https://aviationweather.gov/api/data/metar",
-            {"ids": PUDONG.icao, "format": "json", "hours": 24},
+            {"ids": site.icao, "format": "json", "hours": 24},
         ),
         "event": (f"https://gamma-api.polymarket.com/events/slug/{slug}", None),
     }
+    if site.icao == "HKO":
+        jobs["observation"] = (HKO_CURRENT_URL, None)
     with ThreadPoolExecutor(max_workers=4) as pool:
         qweather_future = (
-            pool.submit(collect_airport_qweather, qweather, target_date, include_forecast=True) if qweather else None
+            pool.submit(collect_airport_qweather, qweather, target_date, include_forecast=True, site=site) if qweather else None
         )
-        futures = {name: pool.submit(fetch, url, params) for name, (url, params) in jobs.items()}
+        futures = {name: pool.submit(fetch, url, params, text=True) if url == HKO_CURRENT_URL
+                   else pool.submit(fetch, url, params) for name, (url, params) in jobs.items()}
         sources = {name: future.result() for name, future in futures.items()}
         event = sources["event"].get("data") or {}
-        settlement_future = pool.submit(collect_settlement, event, target_date)
+        settlement_future = pool.submit(collect_settlement, event, target_date, station=site.icao)
         markets = event.get("markets", []) if isinstance(event, dict) else []
         pending = []
         for market in markets:
@@ -167,10 +154,10 @@ def collect(target_date, output, qweather: QWeatherConfig | None = None, *, auxi
     result = {
         "schema": "weather99.snapshot.v1",
         "collected_at": datetime.now(UTC).isoformat(),
-        "city": "shanghai",
-        "station": city["icao"],
-        "location": PUDONG.metadata(),
-        "timezone": weather["timezone"],
+        "city": city,
+        "station": site.icao,
+        "location": site.metadata(),
+        "timezone": site.timezone,
         "event_slug": slug,
         "forecast": forecast,
         "buckets": buckets,
@@ -189,7 +176,9 @@ def collect(target_date, output, qweather: QWeatherConfig | None = None, *, auxi
         and bool(buckets)
         and not errors
         and any(bucket["two_sided"] for bucket in buckets)
-        and bool(sources["observation"].get("data"))
+        and (bool(hko_observation(sources["observation"].get("data"), target_date,
+                                  datetime.fromisoformat(result["collected_at"])))
+             if site.icao == "HKO" else bool(sources["observation"].get("data")))
     )
     output.mkdir(parents=True, exist_ok=True)
     path = output / f"{datetime.now(UTC):%Y%m%dT%H%M%S}_{uuid4().hex}.json"

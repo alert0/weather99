@@ -6,7 +6,7 @@ from datetime import datetime
 from statistics import fmean
 
 from .domain import MODELS, SHANGHAI, digest, timestamp
-from .settlement import metar_evidence
+from .settlement import hko_observation, metar_evidence
 
 PARAMETERS = {"method": "intraday_residual_v1", "metar_weight": .75,
               "qweather_weight": .25, "gain": .5, "limit_c": 2., "max_age_seconds": 3600}
@@ -25,7 +25,7 @@ def hourly_temperature(raw, observed_at):
         try:
             at = datetime.fromisoformat(text)
             if at.tzinfo is None:
-                if raw.get("timezone") != "Asia/Shanghai":
+                if raw.get("timezone") not in ("Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei"):
                     return None
                 at = at.replace(tzinfo=SHANGHAI)
             values = [hourly.get(f"temperature_2m_{model}", [])[index] for model in MODELS]
@@ -48,17 +48,24 @@ def realtime_sources(raw, as_of=None):
     cutoff = timestamp(as_of or raw["collected_at"])
     day = cutoff.astimezone(SHANGHAI).date().isoformat()
     source = raw.get("sources", {}).get("observation", {})
-    evidence = metar_evidence(source.get("data"), day, cutoff.isoformat())
-    latest = evidence["observations"][-1] if evidence["observations"] else {}
-    metar = {"source": "METAR · ZSPD", **latest,
-             "observed_max_c": evidence["observed_max_c"], "status": "missing"}
+    station = raw.get("station", "ZSPD")
+    if station == "HKO":
+        latest = hko_observation(source.get("data"), day, cutoff) or {}
+        high = (raw.get("settlement") or {}).get("observed_max_c")
+    else:
+        evidence = metar_evidence(source.get("data"), day, cutoff.isoformat(), station=station)
+        latest = evidence["observations"][-1] if evidence["observations"] else {}
+        high = evidence["observed_max_c"]
+    metar = {"source": "香港天文台 · HKO" if station == "HKO" else f"METAR · {station}",
+             **latest, "observed_max_c": high, "status": "missing"}
     if source.get("error"):
         metar["status"] = "source_error"
     bundle = raw.get("auxiliary_weather", {}).get("qweather") or {}
     summary = bundle.get("summary") or {}
     current = summary.get("current_c") or {}
     times = summary.get("current_valid_times") or []
-    qweather = {"source": "和风 · 五点网格", "status": "missing"}
+    source_name = "和风 · 历史五点均温" if bundle.get("sampling_layout") == "pudong_cross_1km_v1" else "和风 · 站点单点"
+    qweather = {"source": source_name, "status": "missing"}
     if bundle.get("complete") and summary.get("current_times_match") and len(times) == 1:
         qweather.update(temperature_c=current.get("mean"), observed_at=times[0],
                         min_c=current.get("min"), max_c=current.get("max"))
@@ -103,5 +110,10 @@ def correct_forecast(raw, forecast, observed_max=None):
         center = max(center, observed_max)
     detail.update(status="applied", after_c=center, adjustment_c=center - forecast.center_c,
                   residual_shift_c=shift)
+    version = {"base": forecast.model_version, **PARAMETERS}
+    layout = (raw.get("auxiliary_weather", {}).get("qweather") or {}).get("sampling_layout")
+    if layout in ("pudong_center_v1", "station_center_v1"):
+        version["qweather_sampling_layout"] = layout
+        detail["qweather_sampling_layout"] = layout
     return replace(forecast, center_c=center, method=forecast.method + "+intraday_residual_v1",
-                   model_version=digest({"base": forecast.model_version, **PARAMETERS})), detail
+                   model_version=digest(version)), detail

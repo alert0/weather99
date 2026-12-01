@@ -67,5 +67,29 @@ class SettlementTests(unittest.TestCase):
             self.assertIsNone(result.get('observed_max_c'))
 
 
+
+class CityEvidenceTests(unittest.TestCase):
+    def test_metar_filters_by_the_designated_station(self):
+        from weather99.domain import timestamp
+        from weather99.settlement import metar_evidence
+
+        at = "2026-11-25T10:00:00+08:00"
+        rows = [
+            {"icaoId": station, "obsTime": timestamp(at).timestamp(),
+             "rawOb": f"METAR {station} 250200Z 00000KT {temp}/05"}
+            for station, temp in [("ZBAA", "09"), ("ZSPD", "19")]
+        ]
+        self.assertEqual(metar_evidence(rows, "2026-11-25", at, station="ZBAA")["observed_max_c"], 9)
+
+    def test_hong_kong_uses_headquarters_current_data_for_matching_local_date(self):
+        from weather99.domain import timestamp
+        from weather99.settlement import hko_observation
+
+        payload = "202611251000,Chek Lap Kok,21.5,17.1\n202611251000,HK Observatory,19.4,17.9\n"
+        at = timestamp("2026-11-25T10:05:00+08:00")
+        self.assertEqual(hko_observation(payload, "2026-11-25", at)["temperature_c"], 19.4)
+        self.assertIsNone(hko_observation(payload, "2026-11-26", at))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -76,6 +76,34 @@ class AuditStore:
             self.connection.execute("ROLLBACK")
             raise
 
+    def record_signal(self, signal: dict) -> dict:
+        """Append an immutable snapshot of a non-strategy-engine paper signal."""
+        encoded = encode(signal)
+        scope = f"{signal['station']}:{signal['target_date']}:{signal['layer']}"
+        connection = self.connection
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            existing = connection.execute(
+                "SELECT payload FROM evaluations WHERE id=?", (signal["id"],)
+            ).fetchone()
+            if existing:
+                connection.execute("COMMIT")
+                return json.loads(existing["payload"])
+            self.register(signal["config_version"], "favorite_no_config", signal["config"])
+            connection.execute(
+                "INSERT INTO evaluations VALUES (?, ?, ?, ?)",
+                (signal["id"], scope, signal["as_of"], encoded),
+            )
+            connection.execute(
+                "INSERT INTO domain_events VALUES (?, ?, ?)",
+                (signal["id"], signal["status"], encoded),
+            )
+            connection.execute("COMMIT")
+            return json.loads(encoded)
+        except BaseException:
+            connection.execute("ROLLBACK")
+            raise
+
     def record(
         self,
         snapshot: MarketSnapshot,

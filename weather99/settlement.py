@@ -1,5 +1,6 @@
-"""Rule-specific evidence from the market's AviationWeather resolution source."""
+"""Rule-specific temperature evidence from the market's designated station."""
 
+import csv
 import math
 import re
 from datetime import UTC, date, datetime, time, timedelta
@@ -10,10 +11,15 @@ from .domain import SHANGHAI, timestamp
 from .http import fetch
 
 
-def routine_temperature(raw):
+HKO_BASE = "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather"
+HKO_CURRENT_URL = f"{HKO_BASE}/latest_1min_temperature.csv"
+HKO_DAILY_EXTRACT = "https://www.weather.gov.hk/en/cis/climat.htm"
+
+
+def routine_temperature(raw, station="ZSPD"):
     """Use the T remark, then the body temperature; never use rounded API temp."""
     raw = str(raw or "").strip()
-    if raw.startswith("SPECI ") or not re.match(r"^(?:(?:METAR\s+)?(?:COR\s+)?)ZSPD\s", raw):
+    if raw.startswith("SPECI ") or not re.match(rf"^(?:(?:METAR\s+)?(?:COR\s+)?){re.escape(station)}\s", raw):
         return None
     body, _, remarks = raw.partition(" RMK ")
     precise = re.search(r"(?:^|\s)T([01])(\d{3})[01]\d{3}(?=\s|$)", remarks)
@@ -25,12 +31,12 @@ def routine_temperature(raw):
     return None
 
 
-def metar_evidence(rows, target_date, as_of):
+def metar_evidence(rows, target_date, as_of, *, station="ZSPD"):
     """Keep receipt-latest corrections and exclude future, foreign and special reports."""
     cutoff = timestamp(as_of)
     chosen = {}
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or row.get("icaoId") != "ZSPD":
+        if not isinstance(row, dict) or row.get("icaoId") != station:
             continue
         try:
             moment = datetime.fromtimestamp(float(row["obsTime"]), UTC)
@@ -45,9 +51,9 @@ def metar_evidence(rows, target_date, as_of):
     target = date.fromisoformat(target_date)
     for moment, (_, row) in sorted(chosen.items()):
         raw = str(row.get("rawOb") or "").strip()
-        value = routine_temperature(raw)
+        value = routine_temperature(raw, station)
         local_day = moment.astimezone(SHANGHAI).date()
-        if local_day == target + timedelta(days=1) and not raw.startswith("SPECI ") and "ZSPD" in raw:
+        if local_day == target + timedelta(days=1) and not raw.startswith("SPECI ") and re.match(rf"^(?:(?:METAR\s+)?(?:COR\s+)?){re.escape(station)}\s", raw):
             next_day = next_day or moment.isoformat()
         if local_day == target and value is not None:
             points.append({"observed_at": moment.isoformat(), "temperature_c": value, "raw_metar": raw})
@@ -66,23 +72,87 @@ def metar_evidence(rows, target_date, as_of):
     }
 
 
-def collect_settlement(event, target_date, *, as_of=None):
+def hko_observation(payload, target_date, as_of):
+    """Read the headquarters row from the official current or since-midnight CSV."""
+    if not isinstance(payload, str):
+        return None
+    for row in csv.reader(payload.splitlines()):
+        if len(row) < 3 or row[1] not in ("HK Observatory", "Hong Kong Observatory"):
+            continue
+        try:
+            observed = datetime.strptime(row[0], "%Y%m%d%H%M").replace(tzinfo=SHANGHAI)
+            value = float(row[2])
+        except ValueError:
+            continue
+        if observed.date().isoformat() == target_date and observed <= as_of and math.isfinite(value):
+            return {"observed_at": observed.isoformat(), "temperature_c": value}
+    return None
+
+
+def collect_hko_settlement(rules, target_date, as_of):
+    supported = all(phrase in rules for phrase in (
+        "Hong Kong Observatory", "Absolute Daily Max", "Daily Extract", HKO_DAILY_EXTRACT,
+    ))
+    result = {
+        "source": "hko", "station": "HKO", "target_date": target_date, "timezone": "Asia/Hong_Kong",
+        "rules_verified": supported, "trade_supported": False, "rules": rules,
+        "status": "unsupported_rules", "observations": [], "final": False,
+        "source_url": HKO_DAILY_EXTRACT if supported else None, "collected_at": as_of,
+    }
+    if not supported:
+        return result, None
+    now = timestamp(as_of)
+    today = now.astimezone(SHANGHAI).date()
+    day = date.fromisoformat(target_date)
+    if day > today:
+        result["status"] = "awaiting_target_day"
+        return result, None
+    if day == today:
+        response = fetch(f"{HKO_BASE}/latest_since_midnight_maxmin.csv", text=True)
+        point = hko_observation(response.get("data"), target_date, now)
+        if point:
+            result.update(status="provisional", observed_max_c=point["temperature_c"],
+                          latest_observed_at=point["observed_at"])
+        else:
+            result["status"] = "no_observations"
+    else:
+        response = fetch("https://data.weather.gov.hk/weatherAPI/opendata/opendata.php", {
+            "dataType": "CLMMAXT", "year": day.year, "month": day.month, "station": "HKO", "rformat": "json",
+        })
+        result["status"] = "hko_awaiting_extract"
+        for row in (response.get("data") or {}).get("data", []):
+            try:
+                if tuple(map(int, row[:3])) == (day.year, day.month, day.day) and row[4] == "C":
+                    value = float(row[3])
+                    if math.isfinite(value):
+                        result.update(status="hko_extract_available", observed_max_c=value)
+                    break
+            except (IndexError, ValueError, TypeError):
+                continue
+    if response.get("error"):
+        result.update(status="source_error", error=response["error"])
+    return result, response
+
+
+def collect_settlement(event, target_date, *, as_of=None, station="ZSPD"):
     as_of = as_of or datetime.now(UTC).isoformat()
     event = event if isinstance(event, dict) else {}
     source_url = event.get("resolutionSource") or ""
     rules = event.get("description") or ""
+    if station == "HKO":
+        return collect_hko_settlement(rules, target_date, as_of)
     parsed = urlsplit(source_url)
     query = parse_qs(parsed.query)
     supported = (
         parsed.scheme == "https" and parsed.netloc == "aviationweather.gov"
-        and parsed.path == "/api/data/metar" and query.get("ids") == ["ZSPD"]
+        and parsed.path == "/api/data/metar" and query.get("ids") == [station]
         and "hourly temperature remark" in rules and "SPECI" in rules
         and "half rounded up" in rules
     )
     result = {
         "source": "aviationweather" if supported else "unsupported",
         "source_url": source_url,
-        "station": "ZSPD",
+        "station": station,
         "target_date": target_date,
         "timezone": "Asia/Shanghai",
         "rules_verified": supported,
@@ -102,7 +172,7 @@ def collect_settlement(event, target_date, *, as_of=None):
         return result, None
     # Include the full local date and following-day reports, within AWC's recent archive.
     end = min(now, start + timedelta(hours=32))
-    params = {"ids": "ZSPD", "format": "json", "date": end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    params = {"ids": station, "format": "json", "date": end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "hours": math.ceil((end - start).total_seconds() / 3600) + 1}
     response = fetch("https://aviationweather.gov/api/data/metar", params)
     result["collected_at"] = response.get("fetched_at", as_of)
@@ -110,5 +180,5 @@ def collect_settlement(event, target_date, *, as_of=None):
     if response.get("error"):
         result.update(status="source_error", error=response["error"])
     else:
-        result.update(metar_evidence(response.get("data"), target_date, result["collected_at"]))
+        result.update(metar_evidence(response.get("data"), target_date, result["collected_at"], station=station))
     return result, response

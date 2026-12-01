@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any
 
+from .locations import BY_STATION
+
 MODELS = ("ecmwf_ifs025", "gfs_global", "cma_grapes_global", "jma_seamless")
 SHANGHAI = timezone(timedelta(hours=8))
 
@@ -138,8 +140,8 @@ class MarketSnapshot:
         date.fromisoformat(self.target_date)
         timestamp(self.as_of)
         timestamp(self.closes_at)
-        if not self.snapshot_id or self.station != "ZSPD":
-            raise ValueError("snapshot id and ZSPD station are required")
+        if not self.snapshot_id or self.station not in BY_STATION:
+            raise ValueError("snapshot id and a supported market station are required")
         if self.observed_max_c is not None:
             finite(self.observed_max_c, "observed maximum")
 

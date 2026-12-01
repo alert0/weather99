@@ -4,46 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Weather99 — 浦东逐小时气温</title>
+  <title>Weather99 · 模拟交易</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/hourly.js" defer></script>
-  <script src="/app.js" defer></script>
   <script src="/settlement.js" defer></script>
+  <script src="/app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到监控内容</a>
   <aside class="sidebar">
     <a class="brand" href="#overview" aria-label="Weather99 首页"><span class="brand-mark" aria-hidden="true">W<span>99</span></span><span>Weather99</span></a>
     <nav aria-label="页面导航">
-      <a href="#overview" aria-current="location">逐小时气温</a>
+      <a href="#overview" aria-current="location">模拟交易</a>
+      <a href="#temperature">逐小时气温</a>
       <a href="#market">市场盘口</a>
+      <a href="#account">模拟账户</a>
       <a href="#weather">天气观测</a>
       <a href="#settlement">结算依据</a>
-      <a href="#account">模拟账户</a>
       <a href="#logs">采集日志</a>
     </nav>
-    <div class="sidebar-bottom"><div class="station-label">ZSPD</div><p>上海浦东国际机场<br>31.1443° N　121.8083° E</p></div>
+    <div class="sidebar-bottom"><div id="station-code" class="station-label">—</div><p id="station-name"></p></div>
   </aside>
   <div class="workspace">
-    <header class="topbar"><div class="topbar-location"><strong>上海浦东</strong><span id="clock" class="subtle">北京时间</span></div><div class="topbar-actions"><span id="health" class="status-pill">正在连接</span><button id="refresh" type="button"><span aria-hidden="true">↻</span>刷新数据</button></div></header>
+    <header class="topbar"><div class="topbar-location"><strong id="city-name">中国城市</strong><span id="clock" class="subtle">北京时间</span></div><div class="topbar-actions"><span id="health" class="status-pill">正在连接</span><button id="refresh" type="button"><span aria-hidden="true">↻</span>刷新数据</button></div></header>
     <main id="main" tabindex="-1">
       <section id="overview" aria-labelledby="overview-title">
         <div class="page-heading">
-          <div><p class="station-kicker">ZSPD <span>上海浦东国际机场</span></p><h1 id="overview-title">浦东逐小时气温</h1></div>
-          <label class="date-control">预报日期 <select id="date-select" disabled><option value="">等待采集</option></select></label>
+          <h1 id="overview-title">模拟交易</h1>
+          <div class="market-controls">
+            <div class="market-control"><label for="city-select">城市</label><select id="city-select" disabled><option value="">等待连接</option></select></div>
+            <div class="market-control"><label for="date-select">市场日期</label><select id="date-select" disabled><option value="">等待采集</option></select></div>
+          </div>
         </div>
         <div id="error" class="error" role="alert" hidden></div>
+        <div class="trade-grid">
+          <article class="panel trade-card" aria-labelledby="trade-title">
+            <h2 id="trade-title">模拟买入记录</h2>
+            <div id="trade-record"><p class="trade-meta">正在读取账本…</p></div>
+            <a class="trade-link" href="#account">查看持仓与结算</a>
+          </article>
+          <article class="panel trade-card" aria-labelledby="decision-title">
+            <h2 id="decision-title">最近一轮评估</h2>
+            <div id="decision"><p class="trade-meta">正在读取评估记录…</p></div>
+            <details id="decision-details" class="trade-details" hidden>
+              <summary>查看评估明细</summary>
+              <ul id="decision-checks"></ul>
+            </details>
+          </article>
+        </div>
+      </section>
+      <section id="temperature" aria-labelledby="hourly-title">
         <div class="hourly-layout">
           <figure class="panel hourly-panel" aria-labelledby="hourly-title">
             <header class="hourly-header"><div><h2 id="hourly-title">24 小时温度走势</h2><p id="hourly-forecast-time">等待小时预报</p></div><span class="hourly-zone">北京时间 · UTC+8</span></header>
             <ul class="hourly-legend" aria-label="图例">
               <li><i class="hourly-swatch original" aria-hidden="true"></i>四模型原始均温</li>
               <li><i class="hourly-swatch adjusted" aria-hidden="true"></i>校正后均温</li>
-              <li><i class="hourly-swatch observation" aria-hidden="true"></i>METAR 实测</li>
+              <li><i class="hourly-swatch observation" aria-hidden="true"></i>站点实测</li>
+              <li><i class="hourly-swatch qweather" aria-hidden="true"></i>和风中心点</li>
             </ul>
             <div class="hourly-plot">
-              <canvas id="hourly-chart" role="img" aria-label="浦东全天气温图" aria-describedby="hourly-caption"></canvas>
-              <div id="hourly-empty" class="hourly-empty"><strong>暂无小时气温数据</strong><span>等待采集 Open-Meteo 预报或 METAR 实测</span></div>
+              <canvas id="hourly-chart" role="img" aria-label="所选城市全天气温图" aria-describedby="hourly-caption"></canvas>
+              <div id="hourly-empty" class="hourly-empty"><strong>暂无小时气温数据</strong><span>等待采集小时预报或站点实测</span></div>
             </div>
             <div class="hourly-shuttle">
               <label for="hourly-hour">查看小时</label>
@@ -51,12 +73,14 @@
               <output id="hourly-selected" for="hourly-hour">—</output>
             </div>
             <p id="hourly-inline-values" class="hourly-inline-values">原始 — · 校正后 —</p>
-            <figcaption id="hourly-caption">预报为四模型同小时均值，实测点位于报文时间。校正曲线仅供研究参考。</figcaption>
+            <figcaption id="hourly-caption">实测圆点和和风中心点菱形按各自的有效时间绘制。校正曲线仅供研究参考。</figcaption>
+            <p id="hourly-qweather-summary" class="panel-footnote">等待和风中心点记录。</p>
+            <p class="panel-footnote">数据来源：<a href="https://www.qweather.com/" target="_blank" rel="noreferrer">和风天气 QWeather</a>。和风历史仅覆盖已采集的有效时刻。</p>
           </figure>
           <article class="hourly-summary" aria-labelledby="hourly-summary-title">
             <header><h2 id="hourly-summary-title">日内温度概况</h2><span id="hourly-date">—</span></header>
             <div class="observed-peak">
-              <p>METAR 已观测最高</p>
+              <p>站点已观测最高</p>
               <strong id="hourly-observed-peak">—</strong>
               <small id="hourly-observed-time">还没有本站实测记录</small>
             </div>
@@ -66,7 +90,7 @@
             </dl>
             <div class="hourly-inspection">
               <h3 id="hourly-inspection-title">所选小时</h3>
-              <dl><div><dt>原始均温</dt><dd id="hourly-original-value">—</dd></div><div><dt>校正后均温</dt><dd id="hourly-adjusted-value">—</dd></div></dl>
+              <dl><div><dt>原始均温</dt><dd id="hourly-original-value">—</dd></div><div><dt>校正后均温</dt><dd id="hourly-adjusted-value">—</dd></div><div><dt>和风中心点</dt><dd id="hourly-qweather-value">—</dd></div></dl>
             </div>
           </article>
         </div>
@@ -74,9 +98,9 @@
         <details class="panel hourly-details">
           <summary>查看逐小时数据与实测记录</summary>
           <div class="table-wrap" tabindex="0" role="region" aria-labelledby="hourly-table-caption">
-            <table><caption id="hourly-table-caption" class="sr-only">逐小时预报与 METAR 实测（北京时间）</caption>
-              <thead><tr><th scope="col">北京时间</th><th scope="col">四模型原始均温</th><th scope="col">校正后均温</th><th scope="col">METAR 实测</th></tr></thead>
-              <tbody id="hourly-rows"><tr><td colspan="4" class="empty">暂无记录</td></tr></tbody>
+            <table><caption id="hourly-table-caption" class="sr-only">逐小时预报、站点实测与和风中心点气温（北京时间）</caption>
+              <thead><tr><th scope="col">北京时间</th><th scope="col">四模型原始均温</th><th scope="col">校正后均温</th><th scope="col">站点实测</th><th scope="col">和风中心点</th></tr></thead>
+              <tbody id="hourly-rows"><tr><td colspan="5" class="empty">暂无记录</td></tr></tbody>
             </table>
           </div>
         </details>
@@ -84,28 +108,24 @@
       <section id="market" aria-labelledby="market-title">
         <div class="section-title"><h2 id="market-title">市场盘口</h2><span id="quote-time" class="section-caption">—</span></div>
         <div class="panel"><div id="model-values" class="model-values"></div><div class="table-toolbar"><span><i class="legend weather-legend"></i>天气概率估计 <i class="legend market-legend"></i>市场隐含概率</span><span class="subtle">价格单位 USD / 份</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="预测概率与订单簿，可横向滚动"><table class="quote-table"><caption class="sr-only">当前市场日期的温度档、概率与真实买卖报价</caption><thead><tr><th scope="col">温度档</th><th scope="col">天气概率估计</th><th scope="col">市场隐含概率</th><th scope="col">买一价</th><th scope="col">卖一价</th><th scope="col">档位标记</th></tr></thead><tbody id="quote-rows"><tr><td colspan="6" class="empty">等待盘口数据</td></tr></tbody></table></div><p class="panel-footnote">市场隐含概率来自提供方 Yes 价格归一化，并非可成交价。横线表示暂无数据；“无报价”表示该侧订单簿为空。</p></div>
-        <article class="panel decision-panel" aria-labelledby="decision-title">
-          <div class="panel-header"><h3 id="decision-title">模拟入场评估</h3></div>
-          <div id="decision"><div class="empty">正在读取采集记录…</div></div>
-        </article>
       </section>
-      <section id="settlement" aria-labelledby="settlement-heading"><div class="section-title"><div><span class="section-index">RESOLUTION SOURCE</span><h2 id="settlement-heading">市场结算依据 · ZSPD</h2></div><span class="section-caption">按各市场原始规则读取</span></div><article class="panel settlement-panel"><div id="settlement-summary" class="panel-footnote"></div><div class="table-wrap" tabindex="0" role="region" aria-labelledby="settlement-heading"><table><thead><tr><th scope="col">市场日期</th><th scope="col">观测时间（北京时间）</th><th scope="col">规则温度 / ℃</th><th scope="col">原始常规 METAR</th></tr></thead><tbody id="settlement-rows"></tbody></table></div><p class="panel-footnote">优先读取 RMK 的 T 段十分之一度温度，无 T 段则读取正文温度；排除 SPECI，按上海自然日取最高值，恰好半度向上取整。日内数据为暂定；模拟账本以 Polymarket 最终裁定结算。Wunderground 兜底尚未采集。</p></article></section>
+      <section id="settlement" aria-labelledby="settlement-heading"><div class="section-title"><div><span class="section-index">RESOLUTION SOURCE</span><h2 id="settlement-heading">市场结算依据</h2></div><span class="section-caption">按各市场原始规则读取</span></div><article class="panel settlement-panel"><div id="settlement-summary" class="panel-footnote"></div><div class="table-wrap" tabindex="0" role="region" aria-labelledby="settlement-heading"><table><thead><tr><th scope="col">市场日期</th><th scope="col">观测时间（北京时间）</th><th scope="col">规则温度 / ℃</th><th scope="col">原始报文</th></tr></thead><tbody id="settlement-rows"></tbody></table></div><p class="panel-footnote">结算口径以各城市市场规则为准。日内观测为暂定数据，模拟账本按 Polymarket 最终裁定结算。</p></article></section>
       <section id="weather" aria-labelledby="weather-title">
-        <div class="section-title"><div><span class="section-index">LIVE / CALIBRATION</span><h2 id="realtime-title">METAR × 和风 · 实时校正</h2></div></div>
-        <article class="panel realtime-panel"><div id="realtime-sources" class="realtime-grid"></div><p id="correction-summary" class="panel-footnote">等待观测和模型对齐。</p><p class="panel-footnote">METAR 来自 AviationWeather 的 ZSPD 常规报文；观测有效期 60 分钟。以同一时刻四模型小时温度计算偏差，只校正当日预测。权重及限幅为待回测研究参数。</p></article>
-        <div class="section-title"><div><span class="section-index">QWEATHER / FORECAST</span><h2 id="daily-title">和风预报 · 浦东中心单点</h2></div><span id="daily-time" class="section-caption">—</span></div>
-        <article class="panel daily-panel"><div class="table-wrap" tabindex="0" role="region" aria-labelledby="daily-title"><table><caption class="sr-only">浦东机场中心未来三天和风预报</caption><thead><tr><th scope="col">日期</th><th scope="col">最高 / 最低温</th><th scope="col">白天 / 夜间</th><th scope="col">预报有效区间（北京时间）</th></tr></thead><tbody id="daily-rows"></tbody></table></div><p class="panel-footnote">仅查询机场中心 31.1443° N / 121.8083° E。保留提供方预报区间，不作为机场实测或结算值；单独展示，不加入四模型向量。</p><p id="weather-attributions" class="panel-footnote"></p></article>
-        <div class="section-title"><div><span class="section-index">02 / WEATHER</span><h2 id="weather-title">浦东机场 · 五点当前温度</h2></div><span id="weather-time" class="section-caption">—</span></div>
+        <div class="section-title"><div><span class="section-index">LIVE / CALIBRATION</span><h2 id="realtime-title">站点实测 × 和风 · 实时校正</h2></div></div>
+        <article class="panel realtime-panel"><div id="realtime-sources" class="realtime-grid"></div><p id="correction-summary" class="panel-footnote">等待观测和模型对齐。</p><p class="panel-footnote">机场实测来自 AviationWeather，香港实测来自香港天文台。按同一时刻的观测和小时预报计算当日偏差。</p></article>
+        <div class="section-title"><div><span class="section-index">QWEATHER / FORECAST</span><h2 id="daily-title">和风预报 · 站点单点</h2></div><span id="daily-time" class="section-caption">—</span></div>
+        <article class="panel daily-panel"><div class="table-wrap" tabindex="0" role="region" aria-labelledby="daily-title"><table><caption class="sr-only">所选站点未来三天和风预报</caption><thead><tr><th scope="col">日期</th><th scope="col">最高 / 最低温</th><th scope="col">白天 / 夜间</th><th scope="col">预报有效区间（北京时间）</th></tr></thead><tbody id="daily-rows"></tbody></table></div><p class="panel-footnote">查询所选站点的单点预报，有效区间沿用和风返回的时间。</p><p id="weather-attributions" class="panel-footnote"></p></article>
+        <div class="section-title"><h2 id="weather-title">和风实时气温 · 站点单点</h2><span id="weather-time" class="section-caption">—</span></div>
         <div id="weather-points" class="weather-grid"><div class="panel empty">等待和风天气数据</div></div>
-        <p class="section-footnote">数据来源：<a href="https://www.qweather.com/" target="_blank" rel="noreferrer">和风天气 QWeather</a>。五点属于同一提供方的相邻网格，不作为五个独立模型，也不替代 ZSPD 机场实测。</p>
+        <p class="section-footnote">数据来源：<a href="https://www.qweather.com/" target="_blank" rel="noreferrer">和风天气 QWeather</a>。站点网格气温用于辅助校正。</p>
       </section>
       <section id="account" aria-labelledby="account-title">
-        <div class="section-title"><div><span class="section-index">03 / ACCOUNT</span><h2 id="account-title">账户与持仓</h2></div><span class="account-label">本地模拟账户</span></div>
+        <div class="section-title"><div><span class="section-index">03 / ACCOUNT</span><h2 id="account-title">账户与持仓</h2></div><span class="account-label">所有城市共用模拟账户</span></div>
         <div class="metrics"><article><span>账户权益 <small>USD</small></span><strong id="equity">—</strong><p id="return">等待账户数据</p></article><article><span>可用现金 <small>USD</small></span><strong id="cash">—</strong><p>可用于下一次模拟入场</p></article><article><span>当日已实现盈亏 <small>USD</small></span><strong id="pnl">—</strong><p>含已记账费用</p></article><article><span>未结算持仓 <small>个</small></span><strong id="positions-count">—</strong><p id="valuation">等待估值状态</p></article></div>
         <article class="panel chart-panel"><div class="panel-header"><h3>账户权益曲线</h3><span class="subtle">最近 240 个采集时间点</span></div><div id="chart" class="chart"><div class="empty">等待账本数据</div></div><p class="panel-footnote">按本地账本现金与当时持仓报价估值还原，未知报价部分按零估值。</p></article>
-        <article class="panel positions-panel"><div class="panel-header"><h3>持仓与结算记录</h3><span class="subtle">真实采集行情下的模拟成交</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="模拟持仓记录，可横向滚动"><table><caption class="sr-only">模拟持仓与结算记录</caption><thead><tr><th scope="col">市场日期</th><th scope="col">建立时间</th><th scope="col">每档份数</th><th scope="col">档数</th><th scope="col">成本 / USD</th><th scope="col">费用预留</th><th scope="col">结算收入</th><th scope="col">状态</th></tr></thead><tbody id="position-rows"><tr><td colspan="8" class="empty">等待持仓数据</td></tr></tbody></table></div></article>
+        <article class="panel positions-panel"><div class="panel-header"><h3>持仓与结算记录</h3><span class="subtle">真实采集行情下的模拟成交</span></div><div class="table-wrap" tabindex="0" role="region" aria-label="模拟持仓记录，可横向滚动"><table><caption class="sr-only">模拟持仓与结算记录</caption><thead><tr><th scope="col">城市 / 市场日期</th><th scope="col">建立时间</th><th scope="col">每档份数</th><th scope="col">买入温度档</th><th scope="col">成本 / USD</th><th scope="col">费用预留</th><th scope="col">结算收入</th><th scope="col">状态</th></tr></thead><tbody id="position-rows"><tr><td colspan="8" class="empty">等待持仓数据</td></tr></tbody></table></div></article>
       </section>
-      <section id="logs" aria-labelledby="logs-title"><div class="section-title"><div><span class="section-index">04 / ACTIVITY</span><h2 id="logs-title">运行日志</h2></div><label class="filter-label">记录筛选 <select id="log-filter"><option value="all">全部记录</option><option value="blocked">采集 / 检查异常</option><option value="paper_filled">模拟成交</option><option value="rejected">未入场</option></select></label></div><article class="panel"><div class="table-wrap logs-wrap" tabindex="0" role="region" aria-label="最近八十条运行日志，可滚动"><table><caption class="sr-only">最近 80 条采集与评估日志</caption><thead><tr><th scope="col">北京时间</th><th scope="col">市场日期</th><th scope="col">状态</th><th scope="col">评估结论</th></tr></thead><tbody id="log-rows"><tr><td colspan="4" class="empty">等待日志数据</td></tr></tbody></table></div></article></section>
+      <section id="logs" aria-labelledby="logs-title"><div class="section-title"><div><span class="section-index">04 / ACTIVITY</span><h2 id="logs-title">运行日志</h2></div><label class="filter-label">记录筛选 <select id="log-filter"><option value="all">全部记录</option><option value="blocked">采集 / 检查异常</option><option value="paper_filled">模拟成交</option><option value="rejected">未入场</option></select></label></div><article class="panel"><div class="table-wrap logs-wrap" tabindex="0" role="region" aria-label="最近八十条运行日志，可滚动"><table><caption class="sr-only">最近 80 条采集与评估日志</caption><thead><tr><th scope="col">北京时间</th><th scope="col">城市 / 市场日期</th><th scope="col">状态</th><th scope="col">评估结论</th></tr></thead><tbody id="log-rows"><tr><td colspan="4" class="empty">等待日志数据</td></tr></tbody></table></div></article></section>
       <article class="panel runtime-panel"><div class="panel-header"><h2>采集状态</h2><span id="phase" class="subtle">—</span></div><dl id="runtime"><dt>连接状态</dt><dd>等待本地服务</dd></dl><p id="model-note" class="model-note">正在读取模型状态。</p><div class="runtime-foot">页面每 10 秒更新 · 天气采集按配置运行</div></article>
       <footer><span>Weather99</span><span id="updated">正在连接监控服务</span><span id="refresh-status" class="sr-only" role="status" aria-live="polite"></span></footer>
     </main>

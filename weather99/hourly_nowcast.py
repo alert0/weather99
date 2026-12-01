@@ -51,7 +51,7 @@ def model_hourly_rows(raw: dict, target: date) -> list[tuple[datetime, dict[str,
         try:
             moment = datetime.fromisoformat(instant)
             if moment.tzinfo is None:
-                if raw.get("timezone") != "Asia/Shanghai":
+                if raw.get("timezone") not in ("Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei"):
                     return []
                 moment = moment.replace(tzinfo=SHANGHAI)
             moment = moment.astimezone(SHANGHAI)

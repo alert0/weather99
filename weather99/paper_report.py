@@ -2,12 +2,19 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
 from .domain import SHANGHAI
+from .locations import BY_STATION
 
 REASONS = {
+    "hko_precision_unsupported": "香港按天文台十分之一度结算，当前仅监测",
+    "trained_model_station_unsupported": "当前训练模型仅适用于上海浦东",
+    "capture_sources_failed": "行情、预报或观测采集失败",
+    "airport_settlement_rules_unverified": "市场结算站点尚未验证",
+    "non_increasing_snapshot_time": "采集时间没有推进，无法累计确认",
     "no_eligible_combo": "没有组合同时满足入场条件",
     "one_sided_book": "盘口缺少买价或卖价",
     "ask_out_of_range": "卖价超出允许范围",
@@ -38,6 +45,12 @@ REASONS = {
     "settlement_observation_stale": "结算源最新有效报文已超过一小时，暂停入场",
     "existing_positions_unpriced": "已有持仓缺少有效估值",
     "insufficient_cash": "可用现金不足",
+    "peak_hour_unavailable": "逐小时预报不完整，无法确定峰值时间",
+    "outside_favorite_hours": "当前不在峰值前热门窗口内",
+    "yes_out_of_favorite_band": "YES 价格不在 0.75～0.95 热门区间",
+    "no_eligible_favorite": "没有符合热门区间与盘口条件的价格档",
+    "insufficient_no_depth": "NO 隐含卖盘份额不足",
+    "invalid_favorite_signal": "热门 NO 信号缺少有效价格",
 }
 
 
@@ -60,11 +73,11 @@ def evaluation_context(row, run_dir):
     raw, signal, config = {}, {}, {}
     try:
         raw = json.loads(Path(row["snapshot"]).read_text(encoding="utf-8"))
-    except (KeyError, OSError, ValueError):
+    except (KeyError, OSError, TypeError, ValueError):
         pass
     try:
         uri = (Path(run_dir) / "audit.sqlite3").resolve().as_uri() + "?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=2) as connection:
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
             record = connection.execute(
                 "SELECT payload FROM evaluations WHERE id=?", (row.get("signal_id"),)
             ).fetchone()
@@ -96,7 +109,8 @@ def evaluation_lines(row, context):
         "pending_confirmation": "等待再次确认",
     }
     status = "已模拟买入" if filled else statuses.get(row.get("status"), "已评估，尚未成交")
-    lines = [f"  {row['target_date']}：{status}"]
+    city = BY_STATION.get(row.get("station", "ZSPD"), BY_STATION["ZSPD"])[1]
+    lines = [f"  {city} {row['target_date']}：{status}"]
     if raw.get("collected_at"):
         lines.append(f"    评估数据时间：{local_time(raw['collected_at'])}")
     center = (row.get("forecast") or {}).get("center_c")
@@ -164,7 +178,7 @@ def evaluation_lines(row, context):
 
 
 def render_status(state, run_dir=None):
-    lines = ["\n========== Weather99 模拟盘 ==========", "地点：上海浦东机场  |  时间：北京时间"]
+    lines = ["\n========== Weather99 模拟盘 ==========", "市场：中国城市日最高温  |  时间：北京时间"]
     phase = state.get("phase")
     if phase == "not_started":
         return "\n".join(lines + ["状态：尚未启动，请在菜单选择 1。"])
@@ -184,7 +198,12 @@ def render_status(state, run_dir=None):
         if state.get("model_mode") == "equal_weight_baseline"
         else "历史训练模型"
     )
-    lines += [f"模型：{mode}", "交易方式：本地模拟", ""]
+    strategy_name = (
+        "峰值前热门 Buy-NO（每城每日一笔）"
+        if state.get("strategy_mode") == "favorite_no"
+        else "YES 温度组合研究"
+    )
+    lines += [f"模型：{mode}", f"策略：{strategy_name}", "交易方式：本地模拟", ""]
     account = state.get("account") or {}
     if account:
         lines.append(
@@ -200,13 +219,14 @@ def render_status(state, run_dir=None):
     lines.append("")
     if weather:
         lines.append(
-            f"和风采集：{'完整' if weather.get('complete') else '不完整'}  |  有效采样点：{summary.get('complete_points', 0)}/{summary.get('expected_points', 5)}"
+            f"上海和风采集：{'完整' if weather.get('complete') else '不完整'}  |  有效采样点：{summary.get('complete_points', 0)}/{summary.get('expected_points', 1)}"
         )
         times = "、".join(local_time(t) for t in weather.get("valid_times", [])) or "暂无"
         lines.append(f"天气数据有效时间：{times}")
         values = summary.get("current_c") or {}
-        if values.get("min") is not None and values.get("max") is not None:
-            lines.append(f"五点当前温度：{values['min']:.1f}～{values['max']:.1f} ℃")
+        if values.get("mean") is not None:
+            name = "机场中心当前温度" if summary.get("expected_points") == 1 else "历史采样均温"
+            lines.append(f"{name}：{values['mean']:.1f} ℃")
         if weather.get("errors"):
             lines.append("天气采集有错误，详细记录见 runtime/paper/weather/。")
     else:

@@ -109,7 +109,8 @@ class ShadowIsolationTests(unittest.TestCase):
             path = Path(folder)
             with self.assertLogs("weather99.paper", level="ERROR"):
                 result = process_capture(
-                    raw, path / "capture.json", read_settings(DEFAULT_PAPER_CONFIG),
+                    raw, path / "capture.json",
+                    read_settings(DEFAULT_PAPER_CONFIG) | {"strategy_mode": "yes_combo"},
                     strategy, raw_strategy, ledger, path / "audit.sqlite3",
                 )
         self.assertEqual(result["status"], "rejected")

@@ -93,7 +93,7 @@ class AdapterTests(unittest.TestCase):
                 "temp": 27,
             }
         ]
-        with self.assertRaisesRegex(ValueError, "no older than one hour"):
+        with self.assertRaisesRegex(ValueError, "settlement_observation_stale"):
             live_snapshot(self.capture, self.model, "24h")
 
     def test_verified_settlement_temperature_drives_lower_bound(self):

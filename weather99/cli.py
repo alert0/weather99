@@ -12,7 +12,7 @@ from .config import DEFAULT_CONFIG, LAYERS, load_config
 from .domain import RiskState
 from .forecasting import ModelArtifact, TrainingOptions, fit, load_samples, walk_forward
 from .ingest import ROOT, collect
-from .locations import PUDONG
+from .locations import CITIES, PUDONG
 from .paper import DEFAULT_PAPER_CONFIG, DEFAULT_RUN_DIR
 from .paper import run as run_paper
 from .paper import status as paper_status
@@ -70,6 +70,7 @@ def build_parser():
     collect_parser.add_argument(
         "--date", type=date.fromisoformat, default=datetime.now(timezone(timedelta(hours=8))).date()
     )
+    collect_parser.add_argument("--city", choices=CITIES, default="shanghai")
     collect_parser.add_argument("--output", type=Path, default=ROOT / "runtime/snapshots")
     collect_parser.add_argument(
         "--with-qweather",
@@ -97,6 +98,7 @@ def build_parser():
         if command == "run":
             child.add_argument("--paper-config", type=Path, default=DEFAULT_PAPER_CONFIG)
             child.add_argument("--once", action="store_true")
+            child.add_argument("--city", choices=CITIES, action="append", help="limit the cities to scan")
     train = commands.add_parser("train", help="fit immutable rolling calibration and ridge model")
     train.add_argument("--history", type=Path, required=True)
     train.add_argument("--as-of", required=True, help="timezone-aware training cutoff")
@@ -138,7 +140,7 @@ def main(argv=None):
             return 0
         if args.command == "paper":
             if args.paper_command == "run":
-                run_paper(args.run_dir, args.paper_config, once=args.once)
+                run_paper(args.run_dir, args.paper_config, once=args.once, cities=args.city)
             elif args.paper_command == "status":
                 state = paper_status(args.run_dir)
                 if args.human:
@@ -154,7 +156,7 @@ def main(argv=None):
             return 0
         if args.command == "collect":
             qweather = QWeatherConfig.from_env(required=args.with_qweather)
-            path, snapshot = collect(str(args.date), args.output, qweather)
+            path, snapshot = collect(str(args.date), args.output, qweather, city=args.city)
             emit(
                 {
                     "snapshot": str(path),

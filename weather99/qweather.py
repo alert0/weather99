@@ -3,7 +3,6 @@
 import json
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -11,7 +10,7 @@ from statistics import fmean
 
 from .domain import SHANGHAI, finite, timestamp
 from .http import fetch
-from .locations import PUDONG, PUDONG_SAMPLING_POINTS
+from .locations import PUDONG
 from .qweather_auth import JWTSigner
 
 LOCAL_CREDENTIALS = Path(__file__).resolve().parents[1] / "runtime/credentials/qweather.json"
@@ -176,10 +175,10 @@ def summarize_points(points):
     }
 
 
-def collect_daily_forecast(config: QWeatherConfig):
+def collect_daily_forecast(config: QWeatherConfig, *, site=PUDONG):
     """One airport-center request; retain provider intervals rather than invent a daily cutoff."""
     source = fetch(
-        f"https://{config.host}/weather/v1/daily/{PUDONG.latitude}/{PUDONG.longitude}",
+        f"https://{config.host}/weather/v1/daily/{site.latitude}/{site.longitude}",
         {"days": 3, "localTime": "true", "lang": "zh"}, headers=config.auth_headers(),
     )
     days, errors, attributions = [], {}, []
@@ -205,32 +204,22 @@ def collect_daily_forecast(config: QWeatherConfig):
         except (KeyError, ValueError, TypeError, AttributeError):
             days = []
             errors["daily"] = "invalid_response"
-    return {"complete": bool(days) and not errors, "location": PUDONG.metadata(),
+    return {"complete": bool(days) and not errors, "location": site.metadata(),
             "collected_at": source.get("fetched_at"), "days": days, "errors": errors,
             "attributions": attributions, "sources": {"daily": source}}
 
 
-def collect_airport_qweather(config: QWeatherConfig, target_date: str, *, include_forecast=False):
-    """Five current-weather requests, one per airport-area sample."""
-    points = []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [
-            (
-                point,
-                pool.submit(collect_qweather, config, target_date, point.latitude, point.longitude),
-            )
-            for point in PUDONG_SAMPLING_POINTS
-        ]
-        for point, future in futures:
-            payload = future.result()
-            payload["location"].update(name=point.name, reference_station=PUDONG.icao)
-            points.append({"point_id": point.id, **payload})
+def collect_airport_qweather(config: QWeatherConfig, target_date: str, *, include_forecast=False, site=PUDONG):
+    """One current-weather request at the airport center."""
+    payload = collect_qweather(config, target_date, site.latitude, site.longitude)
+    payload["location"].update(name=site.name, reference_station=site.icao, timezone=site.timezone)
+    points = [{"point_id": "center", **payload}]
     result = {
         "schema": "weather99.qweather.airport.v2",
         "provider": "QWeather",
         "role": "supplementary_grid_weather",
-        "location": PUDONG.metadata(),
-        "sampling_layout": "pudong_cross_1km_v1",
+        "location": site.metadata(),
+        "sampling_layout": "pudong_center_v1" if site == PUDONG else "station_center_v1",
         "target_date": target_date,
         "complete": all(point["complete"] for point in points),
         "summary": summarize_points(points),
@@ -239,6 +228,6 @@ def collect_airport_qweather(config: QWeatherConfig, target_date: str, *, includ
         "errors": {point["point_id"]: point["errors"] for point in points if point["errors"]},
     }
     if include_forecast:
-        result["daily_forecast"] = collect_daily_forecast(config)
+        result["daily_forecast"] = collect_daily_forecast(config, site=site)
         result["attributions"] = sorted(set(result["attributions"] + result["daily_forecast"]["attributions"]))
     return result

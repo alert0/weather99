@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from .domain import SHANGHAI, Bucket, ForecastEstimate, MarketSnapshot, digest, finite, timestamp
 from .forecasting import ModelArtifact
+from .locations import BY_STATION, market_slug
 from .nowcast import correct_forecast
 from .probability import parse_bounds
 
@@ -26,8 +27,13 @@ def live_snapshot(raw: dict, model: ModelArtifact, layer: str) -> MarketSnapshot
         raise ValueError("unsupported capture schema")
     if raw.get("errors"):
         raise ValueError("capture contains failed sources; cannot evaluate as complete")
-    if raw.get("station") != "ZSPD":
-        raise ValueError("only Shanghai Pudong station is supported")
+    station = raw.get("station")
+    if station not in BY_STATION:
+        raise ValueError("unsupported market station")
+    if station == "HKO":
+        raise ValueError("hko_precision_unsupported")
+    if isinstance(model, ModelArtifact) and station != "ZSPD":
+        raise ValueError("trained_model_station_unsupported")
     if model.layer != layer:
         raise ValueError("model horizon does not match evaluation layer")
     as_of = raw["collected_at"]
@@ -44,7 +50,8 @@ def live_snapshot(raw: dict, model: ModelArtifact, layer: str) -> MarketSnapshot
     if not event_at or not 0 <= (timestamp(as_of) - timestamp(event_at)).total_seconds() <= 300:
         raise ValueError("market probability source timestamp missing, stale or in the future")
     event = event_source.get("data") or {}
-    if event.get("slug") != raw.get("event_slug"):
+    if (event.get("slug") != raw.get("event_slug")
+            or (station != "ZSPD" and event.get("slug") != market_slug(BY_STATION[station][0], target))):
         raise ValueError("event identity does not match capture")
     if event.get("closed") or not event.get("active") or not event.get("endDate"):
         raise ValueError("event must be active with an explicit close timestamp")
@@ -71,7 +78,7 @@ def live_snapshot(raw: dict, model: ModelArtifact, layer: str) -> MarketSnapshot
         observations = raw.get("sources", {}).get("observation", {}).get("data") or []
         valid = []
         for row in observations:
-            if row.get("icaoId") != "ZSPD" or row.get("temp") is None or row.get("obsTime") is None:
+            if row.get("icaoId") != station or row.get("temp") is None or row.get("obsTime") is None:
                 continue
             observed_at = datetime.fromtimestamp(float(row["obsTime"]), UTC)
             if observed_at.astimezone(
@@ -80,7 +87,7 @@ def live_snapshot(raw: dict, model: ModelArtifact, layer: str) -> MarketSnapshot
                 finite(row["temp"], "METAR temperature")
                 valid.append((observed_at, row["temp"]))
         if not valid or (timestamp(as_of) - max(time for time, _ in valid)).total_seconds() > 3600:
-            raise ValueError("today's forecast requires a ZSPD observation no older than one hour")
+            raise ValueError("settlement_observation_stale")
         observed_max = max(temp for _, temp in valid)
         evidence = raw.get("settlement")
         if evidence is not None:
@@ -99,6 +106,7 @@ def live_snapshot(raw: dict, model: ModelArtifact, layer: str) -> MarketSnapshot
         event["endDate"],
         tuple(buckets),
         forecast,
+        station=station,
         observed_max_c=observed_max,
     )
 

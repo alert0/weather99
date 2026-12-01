@@ -16,13 +16,13 @@ class NoCredentialRedirect(HTTPRedirectHandler):
         raise HTTPError(request.full_url, code, "authenticated redirect rejected", headers, file)
 
 
-def fetch(url, params=None, *, headers=None):
+def fetch(url, params=None, *, headers=None, text=False):
     if params:
         url += "?" + urlencode(params)
     result = {"url": url}
     request_headers = {
         "User-Agent": "weather99/0.2",
-        "Accept": "application/json",
+        "Accept": "text/csv" if text else "application/json",
         "Accept-Encoding": "gzip",
         **(headers or {}),
     }
@@ -55,7 +55,7 @@ def fetch(url, params=None, *, headers=None):
                     body = gzip.decompress(body)
                 raw = redact(body.decode("utf-8"))
                 result.update(
-                    status=response.status, raw=raw, data=json.loads(raw) if raw.strip() else None
+                    status=response.status, raw=raw, data=raw if text else json.loads(raw) if raw.strip() else None
                 )
                 result.pop("error", None)
             return result

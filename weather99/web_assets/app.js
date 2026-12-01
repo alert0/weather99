@@ -32,41 +32,90 @@ let busy = false;
 let refreshTimer;
 let dateOptions = '';
 
+function cityId() {
+  return $('city-select').value || 'shanghai';
+}
+
+function cityName(id) {
+  return data.cities.find(city => city.id === id)?.name || id;
+}
+
+function cityScans() {
+  return data.scans.filter(scan => scan.city === cityId()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function selectedScan() {
-  return data?.scans.find(scan => scan.date === $('date-select').value);
+  return cityScans().find(scan => scan.date === $('date-select').value);
+}
+
+function boughtBuckets(position) {
+  const labels = position.entry?.bucket_labels || [];
+  return labels.some(Boolean) ? labels.map(value => value ? label(value) : '档位缺失').join('、')
+    : position.bucket_count + ' 个温度档（档位记录缺失）';
+}
+
+function renderTrade(scan) {
+  const selectedDate = scan?.date || $('date-select').value;
+  const selected = data.positions.find(position => position.city === cityId() && position.target_date === selectedDate);
+  const position = selected || data.positions[0];
+  if (!position) {
+    $('trade-title').textContent = '模拟买入记录';
+    $('trade-record').innerHTML = '<p class="trade-result">暂无模拟买入</p>';
+    return;
+  }
+
+  $('trade-title').textContent = selected ? '所选日期买了什么' : '最近一笔模拟买入';
+  const entry = position.entry || {};
+  const evidence = [];
+  if (numeric(entry.probability)) {
+    const floor = numeric(entry.probability_threshold) ? '，门槛 ' + percent(entry.probability_threshold) : '';
+    evidence.push('综合概率 ' + percent(entry.probability) + floor);
+  }
+  if (numeric(entry.execution_edge)) {
+    const edge = (entry.execution_edge * 100).toFixed(1);
+    const floor = numeric(entry.edge_threshold) ? '，门槛 ' + (entry.edge_threshold * 100).toFixed(1) + ' 个百分点' : '';
+    evidence.push('按卖盘和费用计算的净优势 ' + edge + ' 个百分点' + floor);
+  }
+  if (numeric(entry.confirmation_count) && numeric(entry.required_confirmations)) {
+    evidence.push('连续确认 ' + entry.confirmation_count + ' / ' + entry.required_confirmations + ' 轮');
+  }
+  $('trade-record').innerHTML = [
+    '<p class="trade-result">买入 Yes · ' + esc(boughtBuckets(position)) + '</p>',
+    '<p class="trade-meta">' + esc(cityName(position.city)) + ' ' + esc(position.target_date) + ' 市场 · 每档 ' + esc(position.shares)
+      + ' 份 · 成本 $' + number(position.cost) + ' · 费用预留 $' + number(position.reserve)
+      + '</p><p class="trade-meta">入账 ' + esc(time(position.opened_at)) + ' · '
+      + (position.status === 'open' ? '未结算' : '已结算') + '</p>',
+    '<h3>为什么买</h3>',
+    evidence.length ? '<ul>' + evidence.map(item => '<li>' + esc(item) + '</li>').join('') + '</ul>'
+      : '<p class="trade-meta">该笔交易的入场依据缺失。</p>',
+  ].join('');
 }
 
 function renderDecision(scan) {
+  $('decision-details').hidden = !scan?.details.some(detail => detail.trim());
+  $('decision-checks').innerHTML = (scan?.details || []).filter(detail => detail.trim())
+    .map(detail => '<li>' + esc(detail.trim()) + '</li>').join('');
   if (!scan) {
-    $('decision').innerHTML = '<div class="empty">本轮尚未完成评估，等待采集记录。</div>';
+    $('decision').innerHTML = '<p class="trade-result">' + ($('date-select').value
+      ? '该日期暂无近期评估' : '等待首次评估') + '</p>';
     return;
   }
-  const market = scan.quotes.find(quote => quote.market_mode);
-  const details = scan.details.map(detail => detail.trim());
-  const conclusion = details.find(detail => detail.startsWith('整体结论：'))?.replace('整体结论：', '')
-    || statuses[scan.status] || '暂无完整结论';
-  const checks = details.filter(detail => detail.startsWith('未通过：') || detail.startsWith('模拟成交检查：'));
-  const stale = scan.collected_at && Date.now() - new Date(scan.collected_at).getTime()
+  const position = data.positions.find(position => position.city === scan.city && position.target_date === scan.date);
+  const filled = scan.status === 'paper_filled' && Boolean(position);
+  const pending = scan.status === 'pending_confirmation';
+  const stale = scan.collected_at && Date.now() - Date.parse(scan.collected_at)
     > Math.max((data.interval_seconds || 180) * 2, 600) * 1000;
-  const probability = scan.probability == null ? '暂无概率记录'
-    : `<b>${percent(scan.probability)}</b> / 入场门槛 ${percent(scan.probability_threshold)}`;
-  $('decision').innerHTML = `
-    <div class="decision-body">
-      <div class="decision-topline"><span class="market-day">${esc(scan.date)} · ${esc(scan.layer)} 时间层</span>
-        <span class="result-tag${scan.status === 'paper_filled' ? ' success' : ''}">${esc(statuses[scan.status] || '等待评估')}</span></div>
-      <div class="forecast-compare">
-        <div class="forecast-value"><span>模型最高温预测中心</span><strong>${number(scan.forecast?.center_c, 1)} <small>℃</small></strong></div>
-        <span class="versus" aria-hidden="true">VS</span>
-        <div class="forecast-value market"><span>市场最看好的温度档</span><strong>${esc(label(market?.label))}</strong></div>
-      </div>
-      <div class="decision-conclusion">${esc(conclusion)}</div>
-      <p class="candidate-label">${scan.candidate_valid ? '通过条件的候选组合' : '被拒候选示例 · 按模型净优势排序首位，并非买入建议'}</p>
-      <div class="candidate-line"><strong>${esc(scan.candidate_labels.map(label).join(' + ') || '暂无候选组合')}</strong>
-        <span class="probability-text">${probability}</span></div>
-      <ul class="checks">${checks.map(detail => `<li>${esc(detail.replace('未通过：', ''))}</li>`).join('')}</ul>
-      <div class="decision-footer"><span>${stale ? '旧记录 · ' : ''}评估数据 ${esc(time(scan.collected_at))}</span>
-        <span>连续确认 ${scan.confirmation_count ?? '—'} / ${scan.required_confirmations ?? '—'}</span></div>
-    </div>`;
+  const result = filled ? '本轮已模拟买入' : pending ? '本轮未买入 · 等待确认' : '本轮无新增买入';
+  const reasons = filled ? ['组合通过概率、净优势和连续确认要求，卖盘深度与账户检查通过。']
+    : pending ? ['连续确认 ' + scan.confirmation_count + ' / ' + (scan.required_confirmations ?? '—') + ' 轮，等待下一轮。']
+    : scan.reasons.length ? scan.reasons.slice(0, 2) : [statuses[scan.status] || '暂无评估结论'];
+  $('decision').innerHTML = [
+    '<p class="trade-result">' + result + '</p>',
+    '<p class="trade-meta">' + esc(cityName(scan.city)) + ' ' + esc(scan.date) + ' 市场 · ' + (stale ? '旧记录 · ' : '')
+      + '评估数据 ' + esc(time(scan.collected_at)) + '</p>',
+    '<h3>' + (filled ? '成交依据' : '为什么没买') + '</h3>',
+    '<ul>' + reasons.map(reason => '<li>' + esc(reason) + '</li>').join('') + '</ul>',
+  ].join('');
 }
 
 function probabilityCell(value, market, name) {
@@ -78,6 +127,7 @@ function probabilityCell(value, market, name) {
 function renderMarket() {
   const scan = selectedScan();
   window.renderHourly(scan);
+  renderTrade(scan);
   renderDecision(scan);
   renderRealtime(scan);
   if (!scan) {
@@ -130,10 +180,10 @@ function drawChart(history) {
 }
 
 function renderRealtime(scan) {
-  const statusText = {fresh: '有效', stale: '已过期', future: '时间超前', missing: '暂无数据', incomplete: '五点缺失或时间不一致', source_error: '采集失败', invalid_time: '时间无效'};
+  const statusText = {fresh: '有效', stale: '已过期', future: '时间超前', missing: '暂无数据', incomplete: '数据不完整', source_error: '采集失败', invalid_time: '时间无效'};
   $('realtime-sources').innerHTML = ['metar', 'qweather'].map(key => {
     const row = scan?.realtime?.[key] || {};
-    return `<div class="model-tile"><span>${key === 'metar' ? 'METAR · ZSPD 实测' : '和风 · 五点当前均温'}</span><strong>${number(row.temperature_c, 1)} ℃</strong>
+    return `<div class="model-tile"><span>${esc(row.source || (key === 'metar' ? '站点实测' : '和风 · 站点单点'))}</span><strong>${number(row.temperature_c, 1)} ℃</strong>
       <p>${esc(statusText[row.status] || '暂无数据')} · 有效时间 ${esc(time(row.observed_at))}</p>
       <p>同刻模型 ${number(row.model_current_c, 1)} ℃ · 偏差 ${number(row.residual_c, 2)} ℃</p>
       ${key === 'metar' ? `<p>当日已观测最高 ${number(row.observed_max_c, 1)} ℃</p>` : ''}</div>`;
@@ -155,11 +205,9 @@ function renderWeather(weather) {
     <td>${esc(time(day.start_at))} — ${esc(time(day.end_at))}</td></tr>`).join('')
     : '<tr><td colspan="4" class="empty">尚无和风单点预报，等待采集；请求失败时保留缺失状态。</td></tr>';
   $('weather-attributions').textContent = `数据来源：和风天气 QWeather。${(weather.attributions || []).join(' · ')}`;
-  const names = {center: '中心参考点', north: '北侧采样点', south: '南侧采样点', east: '东侧采样点', west: '西侧采样点'};
-  const directions = {center: 'C', north: 'N', south: 'S', east: 'E', west: 'W'};
   $('weather-time').textContent = `最近采集 ${time(weather.collected_at)}`;
   $('weather-points').innerHTML = weather.points.length ? weather.points.map(point => `
-    <article class="panel weather-point"><div class="point-head"><h3>${esc(names[point.id] || point.name)}</h3><span class="point-id">${esc(directions[point.id] || '')}</span></div>
+    <article class="panel weather-point"><div class="point-head"><h3>${esc(point.name)}</h3></div>
       <div class="point-temp">${number(point.temperature, 1)} <small>℃</small></div>
       <p class="point-condition">${point.complete ? '温度已采集' : '温度暂不可用'}</p>
       <p class="point-time">有效时间 ${esc(time(point.observed_at))}<br>${number(point.latitude, 4)} N · ${number(point.longitude, 4)} E</p>
@@ -171,9 +219,39 @@ function renderLogs() {
   const filter = $('log-filter').value;
   const logs = data.logs.filter(row => filter === 'all' || row.status === filter || (filter === 'blocked' && row.status === 'error'));
   $('log-rows').innerHTML = logs.length ? logs.map(row => `<tr>
-    <th scope="row">${esc(time(row.time))}</th><td>${esc(row.date)}</td>
+    <th scope="row">${esc(time(row.time))}</th><td>${esc(cityName(row.city))} ${esc(row.date)}</td>
     <td>${esc(statuses[row.status] || '已记录')}</td><td>${esc(row.message)}</td></tr>`).join('')
     : '<tr><td colspan="4" class="empty">没有符合筛选条件的记录</td></tr>';
+}
+
+function renderCity() {
+  if (!data) return;
+  const city = data.cities.find(city => city.id === cityId());
+  const scans = cityScans();
+  $('city-name').textContent = city.name;
+  $('station-code').textContent = city.site.icao;
+  $('station-name').textContent = city.site.name;
+  $('settlement-heading').textContent = '市场结算依据 · ' + city.site.icao;
+  const today = new Date(Date.parse(data.server_time) + 8 * 3600000).toISOString().slice(0, 10);
+  const dates = [...new Set([...scans.map(scan => scan.date),
+    ...data.positions.filter(position => position.city === city.id).map(position => position.target_date)])].sort();
+  const signature = [city.id, today, ...dates].join(',');
+  if (signature !== dateOptions) {
+    const select = $('date-select');
+    const previous = select.value;
+    select.replaceChildren(...(dates.length
+      ? dates.map(date => new Option(date === today ? `今天 · ${date}` : date, date))
+      : [new Option('等待采集', '')]));
+    if (dates.includes(previous)) select.value = previous;
+    else if (dates.includes(today)) select.value = today;
+    else if (scans.length) select.value = scans[0].date;
+    else if (dates.length) select.value = dates.at(-1);
+    dateOptions = signature;
+  }
+  $('date-select').disabled = !dates.length;
+  renderMarket();
+  renderWeather(data.city_weather[city.id]);
+  window.renderSettlement(scans);
 }
 
 function render(result) {
@@ -189,7 +267,7 @@ function render(result) {
     ['采集周期', data.interval_seconds ? `${data.interval_seconds / 60} 分钟` : '暂无'],
     ['最近心跳', time(data.heartbeat)],
     ['下轮计划', data.phase === 'waiting' ? time(data.next_scan_at) : '—'],
-    ['天气采样', `${data.weather.points.filter(point => point.complete).length} / 5 点完整`],
+    ['和风采样', Object.values(data.city_weather).filter(weather => weather.complete).length + ' / ' + data.cities.length + ' 城有记录'],
     ['模型状态', data.model_mode === 'equal_weight_baseline' ? '四模型等权基线' : data.model_mode === 'trained' ? '历史训练模型' : '暂无'],
     ['交易执行', '本地模拟账本'],
   ];
@@ -197,21 +275,12 @@ function render(result) {
   $('model-note').textContent = data.model_mode === 'trained'
     ? '使用历史训练模型制品。天气概率仍为模型估计。'
     : '四模型等权基线，尚未做历史偏差校准。天气概率仅为模型估计。';
-  const today = new Date(Date.parse(data.server_time) + 8 * 3600000).toISOString().slice(0, 10);
-  const signature = [today, ...data.scans.map(scan => scan.date)].join(',');
-  if (signature !== dateOptions) {
-    const select = $('date-select');
-    const previous = select.value;
-    select.replaceChildren(...(data.scans.length
-      ? data.scans.map(scan => new Option(scan.date === today ? `今天 · ${scan.date}` : scan.date, scan.date))
-      : [new Option('等待采集', '')]));
-    if (data.scans.some(scan => scan.date === previous)) select.value = previous;
-    else if (data.scans.some(scan => scan.date === today)) select.value = today;
-    dateOptions = signature;
+  const citySelect = $('city-select');
+  if (citySelect.disabled) {
+    citySelect.replaceChildren(...data.cities.map(city => new Option(city.name, city.id)));
+    citySelect.disabled = false;
   }
-  $('date-select').disabled = !data.scans.length;
-  renderMarket();
-  renderWeather(data.weather);
+  renderCity();
   $('equity').textContent = number(account.equity_usd);
   $('cash').textContent = number(account.cash_usd);
   $('pnl').textContent = numeric(account.daily_realized_usd)
@@ -223,8 +292,8 @@ function render(result) {
     : account.valuation_complete === false ? '报价不完整，保守估值' : '等待估值状态';
   drawChart(data.history);
   $('position-rows').innerHTML = data.positions.length ? data.positions.map(position => `<tr>
-    <th scope="row">${esc(position.target_date)}</th><td>${esc(time(position.opened_at))}</td>
-    <td>${position.shares}</td><td>${position.bucket_count}</td><td>${number(position.cost)}</td>
+    <th scope="row">${esc(cityName(position.city))} ${esc(position.target_date)}</th><td>${esc(time(position.opened_at))}</td>
+    <td>${position.shares}</td><td>${esc(boughtBuckets(position))}</td><td>${number(position.cost)}</td>
     <td>${number(position.reserve)}</td><td>${number(position.payout)}</td><td>${position.status === 'open' ? '未结算' : '已结算'}</td></tr>`).join('')
     : '<tr><td colspan="8" class="empty">暂无模拟持仓。组合满足入场条件并通过连续确认后，记录会显示在这里。</td></tr>';
   renderLogs();
@@ -259,6 +328,7 @@ async function refresh(manual = false) {
   }
 }
 
+$('city-select').addEventListener('change', renderCity);
 $('date-select').addEventListener('change', renderMarket);
 $('log-filter').addEventListener('change', renderLogs);
 $('refresh').addEventListener('click', () => refresh(true));
