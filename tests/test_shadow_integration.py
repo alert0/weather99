@@ -71,7 +71,7 @@ class ShadowIsolationTests(unittest.TestCase):
                         if expected_high is None:
                             self.assertEqual(result["forecast"]["center_c"], 35)
 
-    def test_shadow_exception_does_not_block_legacy_paper(self):
+    def test_shadow_exception_does_not_block_paper(self):
         snapshot, _ = scenario()
         raw = {
             "collected_at": snapshot.as_of,
@@ -88,14 +88,24 @@ class ShadowIsolationTests(unittest.TestCase):
         ledger = Mock()
         ledger.settle.return_value = []
         ledger.account.return_value = {"valuation_complete": True}
-        ledger.buy.return_value = {"status": "no_fill", "reason": "signal_not_confirmed"}
+        ledger.buy_favorite_no.return_value = {
+            "status": "no_fill", "reason": "signal_not_confirmed"
+        }
         signal = {
             "status": "rejected",
             "id": "test-signal",
-            "reasons": ["no_eligible_combo"],
+            "reasons": ["no_eligible_favorite"],
             "confirmation_count": 0,
             "selected": None,
             "candidates": [],
+            "favorite": None,
+            "peak": None,
+            "station": "ZSPD",
+            "target_date": snapshot.target_date,
+            "layer": "24h",
+            "as_of": snapshot.as_of,
+            "config_version": "test-config",
+            "config": {},
         }
         strategy, raw_strategy = load_config()
         with (
@@ -104,19 +114,19 @@ class ShadowIsolationTests(unittest.TestCase):
             patch("weather99.paper.correct_forecast",
                   side_effect=lambda raw, forecast, floor: (forecast, {"status": "not_target_day"})),
             patch("weather99.paper.hourly_tmax_shadow", side_effect=RuntimeError("shadow defect")),
-            patch("weather99.paper.analyze", return_value=signal),
+            patch("weather99.paper.evaluate_favorite_no", return_value=signal),
         ):
             path = Path(folder)
             with self.assertLogs("weather99.paper", level="ERROR"):
                 result = process_capture(
                     raw, path / "capture.json",
-                    read_settings(DEFAULT_PAPER_CONFIG) | {"strategy_mode": "yes_combo"},
+                    read_settings(DEFAULT_PAPER_CONFIG),
                     strategy, raw_strategy, ledger, path / "audit.sqlite3",
                 )
         self.assertEqual(result["status"], "rejected")
         self.assertEqual(result["hourly_shadow"]["status"], "shadow_computation_failed")
         self.assertFalse(result["hourly_shadow"]["trade_eligible"])
-        ledger.buy.assert_called_once()
+        ledger.buy_favorite_no.assert_called_once()
         ledger.record_cycle.assert_called_once()
 
 

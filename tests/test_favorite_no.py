@@ -100,8 +100,9 @@ class FavoriteNoTests(unittest.TestCase):
         signal = evaluate(self.snapshot, raw, self.config, self.strategy, self.risk)
         self.assertIn("peak_hour_unavailable", signal["reasons"])
 
-    def test_settings_validation_defaults_to_favorite_no(self):
-        self.assertEqual(self.settings["strategy_mode"], "favorite_no")
+    def test_settings_validation_requires_favorite_no_config(self):
+        self.assertIn("favorite_no", self.settings)
+        self.assertNotIn("strategy_mode", self.settings)
         with self.assertRaisesRegex(ValueError, "incomplete"):
             FavoriteNoConfig.from_settings({"favorite_no": {}})
         with self.assertRaisesRegex(ValueError, "price band"):

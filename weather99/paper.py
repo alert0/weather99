@@ -22,7 +22,6 @@ from .nowcast import correct_forecast
 from .hourly_nowcast import hourly_tmax_shadow
 from .paper_ledger import PaperLedger
 from .qweather import QWeatherConfig, collect_airport_qweather
-from .service import analyze
 from .storage import AuditStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,11 +45,7 @@ def read_settings(path):
         raise ValueError("paper polling interval must be at least 60 seconds")
     if settings["model_mode"] not in ("equal_weight_baseline", "trained"):
         raise ValueError("unsupported paper model mode")
-    strategy_mode = settings.setdefault("strategy_mode", "yes_combo")
-    if strategy_mode not in ("yes_combo", "favorite_no"):
-        raise ValueError("unsupported paper strategy mode")
-    if strategy_mode == "favorite_no":
-        FavoriteNoConfig.from_settings(settings)
+    FavoriteNoConfig.from_settings(settings)
     if not settings["target_offsets_days"] or any(
         type(offset) is not int or offset not in (0, 1)
         for offset in settings["target_offsets_days"]
@@ -153,7 +148,7 @@ def process_capture(raw, capture_path, settings, strategy, strategy_raw, ledger,
         "layer": layer,
         "snapshot": str(capture_path),
         "model_mode": settings["model_mode"],
-        "strategy_mode": settings.get("strategy_mode", "yes_combo"),
+        "strategy_mode": "favorite_no",
         "execution_enabled": False,
     }
     settled = ledger.settle(raw)
@@ -215,25 +210,13 @@ def process_capture(raw, capture_path, settings, strategy, strategy_raw, ledger,
                     **({"qweather_sampling_layout": correction["qweather_sampling_layout"]}
                        if "qweather_sampling_layout" in correction else {}),
                 })
-        if settings.get("strategy_mode") == "favorite_no":
-            favorite_config = FavoriteNoConfig.from_settings(settings)
-            signal = evaluate_favorite_no(
-                snapshot, raw, favorite_config, strategy, ledger.risk(as_of)
-            )
-            with AuditStore(audit_path) as store:
-                store.record_signal(signal)
-            fill = ledger.buy_favorite_no(signal, snapshot, raw, settings, favorite_config)
-        else:
-            signal = analyze(
-                snapshot,
-                strategy,
-                strategy_raw,
-                ledger.risk(as_of),
-                raw,
-                audit_path,
-                artifact=model if isinstance(model, ModelArtifact) else None,
-            )
-            fill = ledger.buy(signal, snapshot, raw, settings, strategy)
+        favorite_config = FavoriteNoConfig.from_settings(settings)
+        signal = evaluate_favorite_no(
+            snapshot, raw, favorite_config, strategy, ledger.risk(as_of)
+        )
+        with AuditStore(audit_path) as store:
+            store.record_signal(signal)
+        fill = ledger.buy_favorite_no(signal, snapshot, raw, settings, favorite_config)
         if fill["status"] == "paper_filled":
             ledger.mark(raw, strategy.quote_max_age_seconds)
         result = {
@@ -305,7 +288,7 @@ def capture_city(city, targets, run_dir, stop_file, today):
 def run(run_dir=DEFAULT_RUN_DIR, settings_path=DEFAULT_PAPER_CONFIG, *, once=False, cities=None):
     settings = read_settings(settings_path)
     cities = tuple(CITIES) if cities is None else tuple(cities)
-    strategy, strategy_raw = load_config()
+    strategy, _ = load_config()
     run_dir.mkdir(parents=True, exist_ok=True)
     stop_file = run_dir / "stop.request"
     status_path = run_dir / "status.json"
@@ -320,7 +303,7 @@ def run(run_dir=DEFAULT_RUN_DIR, settings_path=DEFAULT_PAPER_CONFIG, *, once=Fal
             "started_at": started,
             "mode": "paper",
             "model_mode": settings["model_mode"],
-            "strategy_mode": settings.get("strategy_mode", "yes_combo"),
+            "strategy_mode": "favorite_no",
             "settings_version": digest(settings),
             "interval_seconds": settings["interval_seconds"],
             "execution_enabled": False,

@@ -9,7 +9,6 @@
   "baseline_sigma_c": 1.5,
   "trained_models": {},
   "target_offsets_days": [0, 1],
-  "strategy_mode": "favorite_no",
   "favorite_no": {
     "yes_price_min": 0.75,
     "yes_price_max": 0.95,

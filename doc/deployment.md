@@ -7,9 +7,9 @@
 | 阿里云印尼 | <http://8.215.32.124/> | `root`（22 端口） | `D:\data\ali-yinni.pem` |
 | Oracle 韩国 2 | <http://140.245.67.35/> | `ubuntu`（22 端口） | `D:\data\host\keys\140.245.67.35_ubuntu_rsa.key` |
 
-## 热门 Buy-NO 策略更新（2026-11-30）
+## 热门 Buy-NO 策略更新（2026-12-01）
 
-印尼站已切换到分支 `feat/favorite-no-paper-20261130`，网页与模拟采集统一使用 `/opt/weather99/runtime/paper-favorite/`。这是新策略的独立账本：旧的 `runtime/paper/` 账本（含连亏与回撤计数）原样保留，不篡改历史，也不会因旧风控状态永久 veto 新信号。如需回到旧账户，部署时设置 `RUN_DIR=/opt/weather99/runtime/paper` 再运行部署脚本。
+印尼站已切换到分支 `feat/favorite-no-paper-20261130`，模拟盘只运行峰值前热门 Buy-NO 策略，原 YES 组合策略已从模拟交易循环中移除（研究命令仍可单独评估）。网页与模拟采集继续使用 `/opt/weather99/runtime/paper/` 单一账本；旧账本在更新前已备份到 `/var/backups/weather99/`，新账本从 $50 初始现金重新开始。
 
 ## 多城市更新（2026-11-25）
 
@@ -65,7 +65,7 @@ sudo bash scripts/deploy-linux.sh 140.245.67.35 5888
 脚本安装 Python 虚拟环境、项目依赖和 Nginx，创建专用 `weather99` 用户，配置两个开机自启服务：
 
 - `weather99-web`：监听 `127.0.0.1:8765` 的只读网页。
-- `weather99-paper`：持续模拟采集，状态与 SQLite 数据保留在 `/opt/weather99/runtime/paper-favorite/`（旧账本 `runtime/paper/` 保留不删）。
+- `weather99-paper`：持续模拟采集，状态与 SQLite 数据保留在 `/opt/weather99/runtime/paper/`。
 
 Nginx 在 80 端口接收指定 IP/域名的请求，转发到本机 8765，并把上游 Host 设为 `127.0.0.1:8765`，满足应用现有校验。无需开放公网 8765。网页成功返回不代表天气、盘口采集完整，须进一步查看网页中的数据时间与错误。
 

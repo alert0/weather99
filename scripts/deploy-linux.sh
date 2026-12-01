@@ -24,9 +24,6 @@ if [[ "$APP_DIR" != /opt/weather99 ]]; then
     exit 2
 fi
 cd "$APP_DIR"
-# The favorite Buy-NO strategy uses its own ledger so the legacy account and
-# its risk counters stay intact. Override with RUN_DIR=... if needed.
-RUN_DIR="${RUN_DIR:-/opt/weather99/runtime/paper-favorite}"
 command -v systemctl >/dev/null
 command -v apt-get >/dev/null
 export DEBIAN_FRONTEND=noninteractive
@@ -54,9 +51,9 @@ fi
 
 for component in web paper; do
     if [[ "$component" == web ]]; then
-        arguments="web --port 8765 --run-dir $RUN_DIR"
+        arguments='web --port 8765 --run-dir /opt/weather99/runtime/paper'
     else
-        arguments="paper run --run-dir $RUN_DIR"
+        arguments='paper run --run-dir /opt/weather99/runtime/paper'
     fi
     cat > "/etc/systemd/system/weather99-${component}.service" <<UNIT
 [Unit]
